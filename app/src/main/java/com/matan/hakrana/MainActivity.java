@@ -310,13 +310,16 @@ public class MainActivity extends Activity {
         });
         r.addView(space(bar, 22));
         clock = text("", 15, DIM);
-        clock.setGravity(Gravity.CENTER);
+        clock.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
         clock.setTextDirection(View.TEXT_DIRECTION_LTR);
         r.addView(space(clock, 4));
         playButton = button("השהה", true, () -> with(CastService::toggle));
         r.addView(space(playButton, 18));
-        r.addView(space(row(button("30 שניות אחורה", false, () -> with(c -> c.seek(CastService.pos - 30))),
-                button("30 שניות קדימה", false, () -> with(c -> c.seek(CastService.pos + 30)))), 10));
+        // Left to right like the bar above it: back on the left, forward on the right
+        LinearLayout jumps = row(button("30 שניות אחורה", false, () -> with(c -> c.seek(CastService.pos - 30))),
+                button("30 שניות קדימה", false, () -> with(c -> c.seek(CastService.pos + 30))));
+        jumps.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        r.addView(space(jumps, 10));
         r.addView(space(row(button("החלש", false, () -> with(c -> c.volume(-3))), button("הגבר", false, () -> with(c -> c.volume(3)))), 10));
         r.addView(space(button("כתוביות", false, () -> {
             Library.Movie m = new Library.Movie();
@@ -445,6 +448,8 @@ public class MainActivity extends Activity {
         t.setText(s);
         t.setTextSize(sp);
         t.setTextColor(color);
+        // Latin file names line up with the Hebrew around them
+        t.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
         return t;
     }
 

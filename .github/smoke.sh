@@ -6,7 +6,7 @@ P=com.matan.hakrana
 tap() { python3 .github/tap.py "$1"; }
 shot() { adb exec-out screencap -p > "smoke/$1.png"; }
 has() { for i in $(seq 1 "${2:-15}"); do grep -q "$1" smoke/tv.txt && return 0; sleep 1; done; echo "missing: $1"; cat smoke/tv.txt; return 1; }
-trap 'kill $TV || true; shot last || true; adb logcat -d > smoke/log.txt || true; grep -A12 "FATAL EXCEPTION" smoke/log.txt || true' EXIT
+trap 'kill $TV || true; shot last || true; adb logcat -d > smoke/log.txt || true; grep -A12 "FATAL EXCEPTION" smoke/log.txt || true; grep " hakrana *:" smoke/log.txt || true; cat smoke/tv_err.txt' EXIT
 touch smoke/tv.txt
 # Detached from the output: a background child would keep the CI step open forever
 python3 .github/fake_tv.py > smoke/tv_err.txt 2>&1 &

@@ -46,6 +46,7 @@ public class CastService extends Service {
     private long shownPos, shownAt;
 
     static void log(String s) {
+        android.util.Log.i("hakrana", s);
         LOG.add(new java.text.SimpleDateFormat("HH:mm:ss ", Locale.ROOT).format(new Date()) + s);
         while (LOG.size() > 300) LOG.poll();
     }
@@ -160,7 +161,7 @@ public class CastService extends Service {
     }
 
     private void fail(Exception e) {
-        log("error " + e);
+        log("error " + e + (e instanceof RuntimeException && e.getStackTrace().length > 0 ? " at " + e.getStackTrace()[0] : ""));
         String m = String.valueOf(e.getMessage());
         error = hebrew(m) ? m : e instanceof Tv.SoapError ? "הטלוויזיה סירבה: " + m : "אין תשובה מהטלוויזיה";
         state = "ERROR";

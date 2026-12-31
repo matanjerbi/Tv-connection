@@ -38,10 +38,11 @@ has "PULL movie [0-9]"; has "^PLAY"; sleep 3
 # The screen moves all the time now, which the tap helper cannot follow, so the notification's own actions are sent
 act() { adb shell am startservice -n $P/.CastService -a "$1"; }
 act forward; has "SEEK 00:00:3"
+# Android passes the volume keys only while the app is open: a locked phone wants a registered media route for that
+adb shell input keyevent KEYCODE_VOLUME_UP; has "^VOLUME"
 sleep 2; shot 3-remote
 adb shell input keyevent KEYCODE_SLEEP; sleep 2
 adb shell input keyevent KEYCODE_WAKEUP; sleep 3; shot 4-lock
-adb shell input keyevent KEYCODE_VOLUME_UP; has "^VOLUME"
 act toggle; has "^PAUSE"; sleep 2; shot 5-paused
 act toggle; sleep 2
 [ "$(grep -c "^PLAY" smoke/tv.txt)" = 2 ]

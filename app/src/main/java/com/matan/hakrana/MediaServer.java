@@ -21,7 +21,7 @@ public class MediaServer implements Closeable {
     private final ServerSocket server;
     private final ExecutorService pool = Executors.newCachedThreadPool();
     private final Set<Socket> open = ConcurrentHashMap.newKeySet();
-    public final AtomicLong sent = new AtomicLong();
+    public final AtomicLong sent = new AtomicLong(), requests = new AtomicLong();
 
     public MediaServer(FileChannel file, long size, String mime, String ext, Consumer<String> log) throws IOException {
         this.file = file; this.size = size; this.mime = mime; this.log = log;
@@ -67,6 +67,7 @@ public class MediaServer implements Closeable {
                 } catch (RuntimeException e) { range = null; from = 0; to = size - 1; }
                 if (from > to) { status(out, "416 Range Not Satisfiable", 0, "bytes */" + size); return; }
             }
+            requests.incrementAndGet();
             log.accept(p[0] + " " + (range == null ? "all" : range));
             status(out, range == null ? "200 OK" : "206 Partial Content", to - from + 1,
                     range == null ? null : "bytes " + from + "-" + to + "/" + size);

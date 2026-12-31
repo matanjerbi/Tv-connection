@@ -8,7 +8,9 @@ import java.util.*;
 /** Plays a 3 GB (sparse) file to a pretend DLNA TV: discovery, control, and reading past 2 GB. */
 public class FakeTvTest {
     static String uri, state = "NO_MEDIA_PRESENT", target = "", meta = "";
-    static int playTries = 0, volume = 10;
+    static int playTries = 0, volume = 10, seeks = 0;
+    static long rel = 3723;
+    static boolean onlyAbs, deaf;
 
     static void check(boolean ok, String what) { if (!ok) throw new AssertionError(what); System.out.println("ok  " + what); }
 
@@ -50,14 +52,21 @@ public class FakeTvTest {
 
         try (FileInputStream in = new FileInputStream(f); MediaServer s = new MediaServer(in.getChannel(), size, "video/x-matroska", "mkv", System.out::println)) {
             String url = s.url(tv.myAddress());
-            tv.load(url, "סרט & <בדיקה>", "video/x-matroska", size);
+            tv.load(url, "סרט & <בדיקה>", "video/x-matroska", size, 7384);
             check(url.equals(uri), "TV got the address");
             check(meta.contains("סרט &amp;amp; &amp;lt;") && meta.contains("&lt;DIDL-Lite"), "title escaped");
             tv.play();
             check(tv.state().equals("PLAYING") && playTries == 3, "plays after the TV was busy twice");
             long[] p = tv.position();
             check(p[0] == 3723 && p[1] == 7384, "position");
-            tv.seek(3600); check(target.equals("01:00:00"), "seek");
+            check(meta.contains("duration=&quot;02:03:04.000&quot;"), "duration sent");
+            check(tv.seek(3600, s.requests::get, System.out::println) && target.equals("01:00:00") && seeks == 1, "seek");
+            onlyAbs = true;
+            check(tv.seek(600, s.requests::get, System.out::println) && rel == 600, "falls back when the TV ignores REL_TIME");
+            seeks = 0;
+            check(tv.seek(900, s.requests::get, System.out::println) && seeks == 1, "remembers the way that worked");
+            deaf = true;
+            check(!tv.seek(1800, s.requests::get, System.out::println), "notices a TV that never seeks");
             tv.changeVolume(3); check(volume == 13, "volume");
 
             HttpURLConnection c = get(url, "bytes=" + mark + "-" + (mark + 4), "GET");
@@ -95,9 +104,9 @@ public class FakeTvTest {
             case "SetAVTransportURI": uri = tag(b, "CurrentURI"); meta = tag(b, "CurrentURIMetaData"); state = "STOPPED"; break;
             case "Play": if (++playTries < 3) { reply(x, 500, "<e><errorCode>701</errorCode></e>"); return; } state = "PLAYING"; break;
             case "GetTransportInfo": r = "<CurrentTransportState>" + state + "</CurrentTransportState>"; break;
-            case "GetPositionInfo": r = "<TrackDuration>02:03:04.000</TrackDuration><RelTime>1:02:03</RelTime>"; break;
+            case "GetPositionInfo": r = "<TrackDuration>02:03:04.000</TrackDuration><RelTime>" + Tv.time(rel) + "</RelTime>"; break;
             case "GetProtocolInfo": r = "<Source></Source><Sink>http-get:*:video/mp4:*,http-get:*:video/x-matroska:*,http-get:*:video/mp4:X</Sink>"; break;
-            case "Seek": target = tag(b, "Target"); break;
+            case "Seek": seeks++; target = tag(b, "Target"); if (!deaf && (!onlyAbs || b.contains("ABS_TIME"))) { String[] h = target.split(":"); rel = Integer.parseInt(h[0]) * 3600 + Integer.parseInt(h[1]) * 60 + (int) Double.parseDouble(h[2]); } break;
             case "GetVolume": r = "<CurrentVolume>" + volume + "</CurrentVolume>"; break;
             case "SetVolume": volume = Integer.parseInt(tag(b, "DesiredVolume")); break;
         }

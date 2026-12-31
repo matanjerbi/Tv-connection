@@ -10,8 +10,17 @@ android {
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "1." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
     }
-    // Trial builds use the throwaway debug key of the build machine; no key is kept in this public repo
-    buildTypes { release { isMinifyEnabled = false; signingConfig = signingConfigs.getByName("debug") } }
+    // The signing key lives only in the repository's Actions secrets. Without it, the machine's debug key is used.
+    val key = System.getenv("SIGNING_KEYSTORE") ?: ""
+    if (key.isNotEmpty()) signingConfigs {
+        create("own") {
+            storeFile = file(key)
+            storePassword = System.getenv("SIGNING_PASSWORD")
+            keyAlias = "hakrana"
+            keyPassword = System.getenv("SIGNING_PASSWORD")
+        }
+    }
+    buildTypes { release { isMinifyEnabled = false; signingConfig = signingConfigs.getByName(if (key.isNotEmpty()) "own" else "debug") } }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

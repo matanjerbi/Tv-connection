@@ -17,6 +17,7 @@ public class CastService extends Service {
     static volatile CastService me;
     static volatile Tv nextTv;
     static volatile String title = "", tvName = "", state = "", error = "";
+    static volatile boolean seeking;
     static volatile long pos, dur, sent;
     static final Deque<String> LOG = new ConcurrentLinkedDeque<>();
 
@@ -31,7 +32,9 @@ public class CastService extends Service {
     private WifiManager.WifiLock wifi;
     private String key, mime;
     private long size, pendingSeek, idleSince;
-    private boolean played;
+    private long lastRel, lastMove, lastPoll;
+    private boolean played, described;
+    private final java.util.concurrent.atomic.AtomicLong wanted = new java.util.concurrent.atomic.AtomicLong(-1);
 
     static void log(String s) {
         LOG.add(new java.text.SimpleDateFormat("HH:mm:ss ", Locale.ROOT).format(new Date()) + s);
@@ -59,7 +62,7 @@ public class CastService extends Service {
         if (i == null || i.getData() == null || target == null) { stopSelf(); return START_NOT_STICKY; }
         Uri uri = i.getData();
         long from = i.getLongExtra("from", 0);
-        state = "LOADING"; error = ""; pos = from; dur = 0; sent = 0; tvName = target.name;
+        state = "LOADING"; error = ""; pos = from; dur = 0; sent = 0; seeking = false; tvName = target.name;
         ParcelFileDescriptor f = null;
         // Opened here, while the permission that came with the shared file is certainly valid
         try { f = getContentResolver().openFileDescriptor(uri, "r"); } catch (Exception e) { log("open " + e); }
@@ -84,7 +87,9 @@ public class CastService extends Service {
             mime = mime(ext, getContentResolver().getType(uri));
             stream = new FileInputStream(file.getFileDescriptor());
             server = new MediaServer(stream.getChannel(), size, mime, ext, CastService::log);
-            log("cast " + ext + " " + mime + " " + size + " -> " + tv.name);
+            dur = duration(file);
+            indexed = indexed(file, dur);
+            log("cast " + ext + " " + mime + " " + size + " " + dur + "s -> " + tv.name);
             start(from);
         } catch (Exception e) { fail(e); }
     }
@@ -92,7 +97,8 @@ public class CastService extends Service {
     private void start(long from) throws IOException {
         state = "LOADING"; error = "";
         played = false; idleSince = 0;
-        tv.load(server.url(tv.myAddress()), title, mime, size);
+        described = false; lastRel = 0; lastMove = lastPoll = SystemClock.elapsedRealtime();
+        tv.load(server.url(tv.myAddress()), title, mime, size, dur);
         tv.play();
         pendingSeek = from;
     }
@@ -120,11 +126,10 @@ public class CastService extends Service {
                 if (pendingSeek > 0 && s.equals("PLAYING")) {
                     long to = pendingSeek;
                     pendingSeek = 0;
-                    try { tv.seek(to); } catch (Tv.SoapError e) { log("seek " + e.getMessage()); }
+                    jump(to);
                 } else if (pendingSeek == 0) {
-                    long[] p = tv.position();
-                    if (p[1] > 0) dur = p[1];
-                    if (p[0] > 0) { pos = p[0]; save(); }
+                    follow(s.equals("PLAYING"));
+                    if (!described) { described = true; log(tv.playbackInfo()); }
                 }
                 state = s;
             } else if (s.equals("STOPPED") || s.equals("NO_MEDIA_PRESENT")) {
@@ -144,6 +149,64 @@ public class CastService extends Service {
         }
     }
 
+    /** Takes the position from the TV, or keeps count here when the TV does not report one that moves. */
+    private void follow(boolean playing) throws IOException {
+        long[] p = tv.position();
+        long now = SystemClock.elapsedRealtime();
+        if (p[1] > 0) dur = p[1];
+        // A jump that was asked for meanwhile already shows its own position
+        if (wanted.get() < 0) {
+            if (p[0] > 0 && p[0] != lastRel) { pos = p[0]; lastMove = now; }
+            else if (playing && now - lastMove > 4000) countedMs += now - lastPoll;
+            if (countedMs >= 1000) { pos += countedMs / 1000; countedMs %= 1000; }
+        }
+        lastRel = p[0];
+        lastPoll = now;
+        save();
+    }
+    private long countedMs;
+    private boolean indexed = true;
+
+    /** Whether the file itself lets a player jump: a movie without an index can only be played from the start. */
+    private static boolean indexed(ParcelFileDescriptor f, long dur) {
+        if (dur < 60) return true;
+        android.media.MediaExtractor x = new android.media.MediaExtractor();
+        try {
+            x.setDataSource(f.getFileDescriptor());
+            for (int i = 0; i < x.getTrackCount(); i++) {
+                String m = x.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME);
+                log("track " + m);
+                if (m != null && m.startsWith("video/")) x.selectTrack(i);
+            }
+            x.seekTo(dur * 500_000L, android.media.MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+            long at = x.getSampleTime() / 1_000_000;
+            log("index: asked " + dur / 2 + "s, got " + at + "s");
+            return Math.abs(at - dur / 2) < 60;
+        } catch (IOException | RuntimeException e) { log("index " + e); return true; }
+        finally { x.release(); }
+    }
+
+    private void jump(long to) throws IOException {
+        long old = pos;
+        seeking = true;
+        pos = to;
+        try {
+            if (!tv.seek(to, server.requests::get, CastService::log)) {
+                if (wanted.get() < 0) pos = old;
+                throw new IOException(indexed ? "הטלוויזיה לא הסכימה לדלג. העתק את דוח התקלה" : "לקובץ הזה אין אינדקס, ולכן אי אפשר לדלג בו");
+            }
+        } finally { seeking = false; lastPoll = SystemClock.elapsedRealtime(); }
+    }
+
+    private static long duration(ParcelFileDescriptor f) {
+        android.media.MediaMetadataRetriever r = new android.media.MediaMetadataRetriever();
+        try {
+            r.setDataSource(f.getFileDescriptor());
+            return Long.parseLong(r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)) / 1000;
+        } catch (RuntimeException e) { log("duration " + e); return 0; }
+        finally { try { r.release(); } catch (Exception e) { log("release " + e); } }
+    }
+
     private void save() {
         SharedPreferences.Editor e = getSharedPreferences("positions", 0).edit();
         if (pos < 60 || (dur > 0 && pos > dur - 180)) e.remove(key); else e.putLong(key, pos);
@@ -158,7 +221,7 @@ public class CastService extends Service {
                 try { if (server != null) a.run(); } catch (Exception e) {
                     log("command " + e);
                     new Handler(Looper.getMainLooper()).post(() ->
-                            android.widget.Toast.makeText(this, "הטלוויזיה לא ביצעה את הפקודה", android.widget.Toast.LENGTH_SHORT).show());
+                            android.widget.Toast.makeText(this, String.valueOf(e.getMessage()).matches(".*[א-ת].*") ? e.getMessage() : "הטלוויזיה לא ביצעה את הפקודה", android.widget.Toast.LENGTH_LONG).show());
                 }
             });
         } catch (RejectedExecutionException e) { /* already stopping */ }
@@ -171,7 +234,12 @@ public class CastService extends Service {
             else try { start(pos); } catch (IOException e) { fail(e); }
         });
     }
-    void seek(long to) { long t = Math.max(0, dur > 0 ? Math.min(to, dur - 5) : to); command(() -> { tv.seek(t); pos = t; }); }
+    void seek(long to) { long t = Math.max(0, dur > 0 ? Math.min(to, dur - 5) : to); 
+        pos = t;
+        // Several quick taps become one jump to the last place
+        wanted.set(t);
+        command(() -> { long w = wanted.getAndSet(-1); if (w >= 0) jump(w); });
+    }
     void volume(int by) { command(() -> tv.changeVolume(by)); }
     void end() {
         try { work.execute(() -> { try { if (server != null) tv.stop(); } catch (IOException e) { log("stop " + e); } finish(); }); }

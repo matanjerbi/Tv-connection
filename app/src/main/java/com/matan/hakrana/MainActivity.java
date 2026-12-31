@@ -176,7 +176,7 @@ public class MainActivity extends Activity {
             case "ERROR": t = CastService.error; break;
             default: t = "הטלוויזיה טוענת את הסרט…";
         }
-        status.setText(t);
+        status.setText(CastService.seeking ? "מדלג…" : t);
         playButton.setText(s.equals("PLAYING") ? "השהה" : s.equals("ERROR") ? "נסה שוב" : "המשך");
         playButton.setEnabled(!s.equals("LOADING"));
         playButton.setAlpha(s.equals("LOADING") ? 0.5f : 1f);

@@ -14,7 +14,15 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
       - run: bash test/run.sh
-      - run: chmod +x gradlew && ./gradlew assembleRelease --no-daemon && cp app/build/outputs/apk/release/app-release.apk Hakrana.apk
+      - name: Signing key
+        env: { KEY: "${{ secrets.SIGNING_KEY }}" }
+        run: |
+          if [ -n "$KEY" ]; then
+            echo "$KEY" | base64 -d > "$RUNNER_TEMP/k.jks"
+            echo "SIGNING_KEYSTORE=$RUNNER_TEMP/k.jks" >> "$GITHUB_ENV"
+          else echo "no signing key, using debug"; fi
+      - env: { SIGNING_PASSWORD: "${{ secrets.SIGNING_PASSWORD }}" }
+        run: chmod +x gradlew && ./gradlew assembleRelease --no-daemon && cp app/build/outputs/apk/release/app-release.apk Hakrana.apk
       - uses: actions/upload-artifact@v4
         with: { name: apk, path: Hakrana.apk }
   smoke:

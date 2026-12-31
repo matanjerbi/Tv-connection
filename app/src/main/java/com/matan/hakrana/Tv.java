@@ -125,12 +125,12 @@ public class Tv {
 
     // ---- controlling ----
 
-    public void load(String url, String title, String mime, long size) throws IOException {
+    public void load(String url, String title, String mime, long size, long duration) throws IOException {
         try { av("Stop"); } catch (SoapError e) { /* nothing was playing */ }
         String didl = "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\""
                 + " xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\"><item id=\"0\" parentID=\"-1\" restricted=\"1\"><dc:title>"
                 + esc(title) + "</dc:title><upnp:class>object.item.videoItem.movie</upnp:class><res protocolInfo=\"http-get:*:" + mime + ":"
-                + MediaServer.DLNA + "\" size=\"" + size + "\">" + esc(url) + "</res></item></DIDL-Lite>";
+                + MediaServer.DLNA + "\" size=\"" + size + "\"" + (duration > 0 ? " duration=\"" + time(duration) + ".000\"" : "") + ">" + esc(url) + "</res></item></DIDL-Lite>";
         try { av("SetAVTransportURI", "CurrentURI", url, "CurrentURIMetaData", didl); }
         catch (SoapError e) { av("SetAVTransportURI", "CurrentURI", url, "CurrentURIMetaData", ""); }
     }
@@ -148,7 +148,52 @@ public class Tv {
 
     public void pause() throws IOException { av("Pause"); }
     public void stop() throws IOException { av("Stop"); }
-    public void seek(long sec) throws IOException { av("Seek", "Unit", "REL_TIME", "Target", time(sec)); }
+
+    private static final String[] SEEKS = {"REL_TIME", "ABS_TIME", "REL_TIME with fraction", "REL_TIME while paused"};
+    private int seekWay;
+
+    /**
+     * Jumps to a time and checks that the TV really got there. TVs differ in the kind of seek they accept, and some
+     * answer OK and do nothing, so each way is tried in turn and the one that worked is used from then on.
+     */
+    public boolean seek(long sec, java.util.function.LongSupplier requests, Consumer<String> log) throws IOException {
+        for (int k = 0; k < SEEKS.length; k++) {
+            int way = (seekWay + k) % SEEKS.length;
+            long before = position()[0], asked = requests.getAsLong(), now = before;
+            try {
+                if (way == 3) pause();
+                av("Seek", "Unit", way == 1 ? "ABS_TIME" : "REL_TIME", "Target", time(sec) + (way == 2 ? ".000" : ""));
+            } catch (SoapError e) {
+                log.accept("seek " + SEEKS[way] + ": " + e.getMessage());
+                if (way == 3) resume(log);
+                continue;
+            }
+            if (way == 3) resume(log);
+            boolean ok = before > 0 && Math.abs(before - sec) <= 8;
+            for (int i = 0; i < 10 && !ok; i++) {
+                try { Thread.sleep(400); } catch (InterruptedException e) { return false; }
+                now = position()[0];
+                // Without a reported position, a new read of the file is the sign that the TV jumped
+                ok = now > 0 ? Math.abs(now - sec) <= 15 && Math.abs(now - sec) * 2 < Math.abs(before - sec)
+                        : requests.getAsLong() > asked;
+            }
+            log.accept("seek " + SEEKS[way] + " " + before + " -> " + sec + ", now " + now + (ok ? " OK" : " ignored"));
+            if (ok) { seekWay = way; return true; }
+        }
+        return false;
+    }
+
+    private void resume(Consumer<String> log) throws IOException {
+        try { av("Play", "Speed", "1"); } catch (SoapError e) { log.accept("resume: " + e.getMessage()); }
+    }
+
+    /** What the TV says about itself while playing, for the report. */
+    public String playbackInfo() throws IOException {
+        String r;
+        try { r = "actions: " + tag(av("GetCurrentTransportActions"), "Actions"); } catch (SoapError e) { r = "actions: " + e.getMessage(); }
+        String p = av("GetPositionInfo");
+        return r + "\nposition: Rel=" + tag(p, "RelTime") + " Abs=" + tag(p, "AbsTime") + " Dur=" + tag(p, "TrackDuration");
+    }
     public String state() throws IOException { return tag(av("GetTransportInfo"), "CurrentTransportState"); }
 
     /** {position, duration} in seconds; -1 when the TV does not say. */

@@ -13,6 +13,8 @@ python3 .github/fake_tv.py > smoke/tv_err.txt 2>&1 &
 TV=$!
 for e in 1 2; do ffmpeg -loglevel error -y -f lavfi -i testsrc=d=100:s=640x360:r=10 -g 20 -pix_fmt yuv420p "Show.S01E0$e.mp4"; done
 adb root; sleep 3; adb wait-for-device
+# The emulator's own slow apps must not cover the screen
+adb shell settings put global hide_error_dialogs 1
 adb install Hakrana.apk
 adb shell mkdir -p /sdcard/Movies
 for e in 1 2; do adb push "Show.S01E0$e.mp4" /sdcard/Movies/; done

@@ -6,9 +6,11 @@ P=com.matan.hakrana
 tap() { python3 .github/tap.py "$1"; }
 shot() { adb exec-out screencap -p > "smoke/$1.png"; }
 has() { for i in $(seq 1 "${2:-15}"); do grep -q "$1" smoke/tv.txt && return 0; sleep 1; done; echo "missing: $1"; cat smoke/tv.txt; return 1; }
-trap 'shot last || true; adb logcat -d > smoke/log.txt || true; grep -A12 "FATAL EXCEPTION" smoke/log.txt || true' EXIT
+trap 'kill $TV || true; shot last || true; adb logcat -d > smoke/log.txt || true; grep -A12 "FATAL EXCEPTION" smoke/log.txt || true' EXIT
 touch smoke/tv.txt
-python3 .github/fake_tv.py &
+# Detached from the output: a background child would keep the CI step open forever
+python3 .github/fake_tv.py > smoke/tv_err.txt 2>&1 &
+TV=$!
 for e in 1 2; do ffmpeg -loglevel error -y -f lavfi -i testsrc=d=100:s=640x360:r=10 -g 20 -pix_fmt yuv420p "Show.S01E0$e.mp4"; done
 adb root; sleep 3; adb wait-for-device
 adb install Hakrana.apk

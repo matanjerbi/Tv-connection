@@ -5,6 +5,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+concurrency:
+  group: build
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -20,7 +23,7 @@ jobs:
   smoke:
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -30,7 +33,7 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - run: sudo apt-get update -qq && sudo apt-get install -yqq ffmpeg
       - uses: reactivecircus/android-emulator-runner@v2
-        with: { api-level: 34, arch: x86_64, target: google_apis, profile: pixel_6, script: bash .github/smoke.sh }
+        with: { api-level: 34, arch: x86_64, target: google_apis, profile: pixel_6, script: timeout 420 bash .github/smoke.sh }
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: smoke, path: smoke }

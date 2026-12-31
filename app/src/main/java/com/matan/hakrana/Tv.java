@@ -128,7 +128,7 @@ public class Tv {
     // ---- controlling ----
 
     public void load(String url, String title, String mime, long size, long duration, String subsUrl) throws IOException {
-        try { av("Stop"); } catch (SoapError e) { /* nothing was playing */ }
+        try { av("Stop"); } catch (IOException e) { /* nothing was playing */ }
         try { av("SetAVTransportURI", "CurrentURI", url, "CurrentURIMetaData", didl(url, title, mime, size, duration, subsUrl)); return; }
         catch (SoapError e) { /* tried again with less */ }
         try { if (subsUrl != null) { av("SetAVTransportURI", "CurrentURI", url, "CurrentURIMetaData", didl(url, title, mime, size, duration, null)); return; } }
@@ -236,6 +236,13 @@ public class Tv {
     static class SoapError extends IOException { SoapError(String m) { super(m); } }
 
     private static String soap(String url, String type, String action, String... args) throws IOException {
+        try { return send(url, type, action, args); }
+        catch (SoapError | SocketTimeoutException | ConnectException e) { throw e; }
+        // The TV hung up in the middle. Every command here is safe to send twice
+        catch (IOException e) { return send(url, type, action, args); }
+    }
+
+    private static String send(String url, String type, String action, String... args) throws IOException {
         StringBuilder b = new StringBuilder("<?xml version=\"1.0\" encoding=\"utf-8\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\""
                 + " s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body><u:" + action + " xmlns:u=\"" + type + "\">"
                 + (action.equals("GetProtocolInfo") ? "" : "<InstanceID>0</InstanceID>"));
@@ -247,6 +254,8 @@ public class Tv {
         c.setDoOutput(true);
         c.setRequestProperty("Content-Type", "text/xml; charset=\"utf-8\"");
         c.setRequestProperty("SOAPAction", "\"" + type + "#" + action + "\"");
+        // TVs close idle connections without notice, so none is kept for the next command
+        c.setRequestProperty("Connection", "close");
         c.setFixedLengthStreamingMode(body.length);
         try (OutputStream o = c.getOutputStream()) { o.write(body); }
         int code = c.getResponseCode();

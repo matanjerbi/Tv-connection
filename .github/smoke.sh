@@ -37,9 +37,12 @@ has "PULL movie [0-9]"; has "^PLAY"; sleep 3
 tap "30 שניות קדימה"; has "SEEK 00:00:3"
 sleep 2; shot 3-remote
 adb shell input keyevent KEYCODE_SLEEP; sleep 2
-adb shell input keyevent KEYCODE_MEDIA_PAUSE; has "^PAUSE"
-adb shell input keyevent KEYCODE_MEDIA_PLAY; sleep 2
-adb shell input keyevent KEYCODE_WAKEUP; sleep 2; shot 4-lock
+adb shell input keyevent KEYCODE_WAKEUP; sleep 3; shot 4-lock
+adb shell dumpsys window | grep -iE "mDreamingLockscreen|isKeyguardShowing" | head -3
+adb shell input keyevent KEYCODE_VOLUME_UP; has "^VOLUME"
+tap "Pause"; has "^PAUSE"
+tap "Play"; sleep 2
+[ "$(grep -c "^PLAY" smoke/tv.txt)" = 2 ]
 adb shell wm dismiss-keyguard; sleep 1
 # Left alone, the first episode ends and the second starts
 has "LOAD Show.S01E02" 100

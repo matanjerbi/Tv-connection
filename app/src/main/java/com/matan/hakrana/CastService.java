@@ -220,7 +220,7 @@ public class CastService extends Service {
     }
 
     private Library.Movie next() {
-        return !QUEUE.isEmpty() ? QUEUE.get(0) : Library.prefs(this).getBoolean("autoNext", true) ? Library.nextEpisode(this, title) : null;
+        return !QUEUE.isEmpty() ? QUEUE.get(0) : Library.prefs(this).getBoolean("autoNext", true) ? Library.nextEpisode(this, title, movieKey) : null;
     }
 
     private void findNext() { Library.Movie n = next(); nextTitle = n == null ? "" : pretty(n.name); }

@@ -43,8 +43,59 @@ class Library {
         return m;
     }
 
-    static Movie nextEpisode(Context c, String name) {
+    // ---- folders: a grouping inside the app; the files stay where they are ----
+
+    static List<String> folders(Context c) {
+        List<String> l = new ArrayList<>(prefs(c).getStringSet("folders", new HashSet<>()));
+        l.sort(Names::compare);
+        return l;
+    }
+    static void saveFolders(Context c, Collection<String> l) { prefs(c).edit().putStringSet("folders", new HashSet<>(l)).apply(); }
+    static String folder(Context c, String key) { return prefs(c).getString("folder|" + key, null); }
+    static void setFolder(Context c, String key, String folder) {
+        SharedPreferences.Editor e = prefs(c).edit();
+        if (folder == null) e.remove("folder|" + key); else e.putString("folder|" + key, folder);
+        e.apply();
+    }
+    /** Renames a folder, or with null takes it apart and leaves its files in the library. */
+    static void renameFolder(Context c, String from, String to) {
+        List<String> l = folders(c);
+        l.remove(from);
+        if (to != null && !l.contains(to)) l.add(to);
+        saveFolders(c, l);
+        for (Map.Entry<String, ?> e : prefs(c).getAll().entrySet())
+            if (e.getKey().startsWith("folder|") && from.equals(e.getValue())) setFolder(c, e.getKey().substring(7), to);
+    }
+    static List<Movie> in(Context c, List<Movie> from, String folder) {
+        List<Movie> l = new ArrayList<>();
+        for (Movie m : from) if (folder.equals(folder(c, m.key()))) l.add(m);
+        l.sort((a, b) -> Names.compare(a.name, b.name));
+        return l;
+    }
+
+    /** Everything remembered about a file moves with its new name, or is forgotten with the file (to == null). */
+    static void rekey(Context c, String from, String to) {
+        SharedPreferences p = prefs(c);
+        SharedPreferences.Editor e = p.edit();
+        for (String k : new String[]{"pos|", "seen|", "subs|", "folder|"}) {
+            Object v = p.getAll().get(k + from);
+            e.remove(k + from);
+            if (v == null || to == null) continue;
+            if (v instanceof Long) e.putLong(k + to, (Long) v);
+            else if (v instanceof Boolean) e.putBoolean(k + to, (Boolean) v);
+            else e.putString(k + to, (String) v);
+        }
+        e.apply();
+    }
+
+    static Movie nextEpisode(Context c, String name, String key) {
         List<Movie> l = all(c);
+        String folder = folder(c, key);
+        if (folder != null) {
+            l = in(c, l, folder);
+            for (int i = 0; i + 1 < l.size(); i++) if (l.get(i).key().equals(key)) return l.get(i + 1);
+            return null;
+        }
         List<String> names = new ArrayList<>();
         for (Movie m : l) names.add(m.name);
         int i = Names.next(name, names);

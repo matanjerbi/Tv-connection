@@ -26,6 +26,33 @@ public class Names {
         return null;
     }
 
+    /** Orders names the way people do: "2" before "10". */
+    public static int compare(String a, String b) {
+        Matcher x = PART.matcher(a.toLowerCase(Locale.ROOT)), y = PART.matcher(b.toLowerCase(Locale.ROOT));
+        while (x.find()) {
+            if (!y.find()) return 1;
+            String p = x.group(), q = y.group();
+            int c = Character.isDigit(p.charAt(0)) && Character.isDigit(q.charAt(0))
+                    ? new java.math.BigInteger(p).compareTo(new java.math.BigInteger(q)) : p.compareTo(q);
+            if (c != 0) return c;
+        }
+        return y.find() ? -1 : 0;
+    }
+    private static final Pattern PART = Pattern.compile("[0-9]+|[^0-9]+");
+
+    /** What a person typed, as a file name that keeps the old ending; null when nothing usable is left. */
+    public static String fileName(String typed, String old) {
+        String s = typed.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", " ").replaceAll("\\s+", " ").replaceAll("^[ .]+|[ .]+$", "");
+        if (s.isEmpty()) return null;
+        String ext = ending(old);
+        return !ext.isEmpty() && s.toLowerCase(Locale.ROOT).endsWith(ext.toLowerCase(Locale.ROOT)) ? s : s + ext;
+    }
+
+    static String ending(String name) {
+        Matcher m = Pattern.compile("\\.[A-Za-z0-9]{2,4}$").matcher(name);
+        return m.find() ? m.group() : "";
+    }
+
     /** Index in names of the episode that follows, or -1. */
     public static int next(String current, List<String> names) {
         String[] c = episode(current);

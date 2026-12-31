@@ -61,6 +61,9 @@ public class FakeTvTest {
             check(new String(get(subs, null, "GET").getInputStream().readAllBytes(), "UTF-8").contains("שלום") && s.subsAsked, "Hebrew subtitles in UTF-8");
             check(subs.equals(get(url, "bytes=0-1", "GET").getHeaderField("CaptionInfo.sec")), "subtitles header");
             check(new String(Names.utf8("\uFEFFשלום".getBytes("UTF-8")), "UTF-8").equals("\uFEFFשלום"), "UTF-8 subtitles kept");
+            check(Names.compare("Show 2.mkv", "Show 10.mkv") < 0 && Names.compare("a", "a 1") < 0 && Names.compare("פרק 3", "פרק 3") == 0, "natural order");
+            check(Names.fileName("a/b: סוף ", "x.mkv").equals("a b סוף.mkv") && Names.fileName("Film.MKV", "x.mkv").equals("Film.MKV")
+                    && Names.fileName(" ../ ", "x.mkv") == null, "file names");
             List<String> n5 = List.of("The.Show.S01E10.mkv", "The Show s01e03 1080p.mkv", "Other.S01E03.mkv", "The.Show.S02E01.mkv", "The.Show.S01E02.mkv");
             check(Names.next("The.Show.S01E02.720p.mkv", n5) == 1 && Names.next("The.Show.S01E10.mkv", n5) == 3 && Names.next("The.Show.S02E01.mkv", n5) == -1, "next episode");
             check(Names.next("הסדרה פרק 2.mp4", List.of("הסדרה פרק 3.mp4")) == 0 && Names.next("Movie.2024.1080p.mkv", n5) == -1, "Hebrew episode, and a movie is not an episode");

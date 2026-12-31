@@ -17,16 +17,21 @@ import java.util.concurrent.*;
 
 public class MainActivity extends Activity {
     static final int TEXT = 0xFFF1EFE9, DIM = 0xFF9AA1B0, CARD = 0xFF1D222D, ACCENT = 0xFFF2B544, DARK = 0xFF11141B;
-    static final int PICK_MOVIE = 1, PICK_SUBS = 2;
+    static final int PICK_MOVIE = 1, PICK_SUBS = 2, RENAME = 4, DELETE = 5;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService background = Executors.newFixedThreadPool(3);
     private final LruCache<String, Bitmap> pictures = new LruCache<>(80);
     private final List<Tv> tvs = new ArrayList<>();
-    private final List<Library.Movie> movies = new ArrayList<>(), shown = new ArrayList<>();
+    private final List<Library.Movie> movies = new ArrayList<>();
+    /** Movies, and folder names as plain strings. */
+    private final List<Object> shown = new ArrayList<>();
     private final Rows rows = new Rows();
     private Tv tv;
-    private Library.Movie subsFor, last;
+    private Library.Movie subsFor, last, changing;
+    private String folder, newName;
+    private LinearLayout homeOnly, folderOnly;
+    private TextView folderTitle;
     private boolean searching, dragging, browsing, everything;
     private ListView home;
     private ScrollView remote;
@@ -66,11 +71,21 @@ public class MainActivity extends Activity {
         h.addView(space(nowButton, 14));
         tvButton = button("מחפש טלוויזיה…", false, this::chooseTv);
         h.addView(space(tvButton, 10));
+        homeOnly = column();
         continueButton = button("", true, () -> { if (last != null) cast(last, Library.position(this, last.key())); });
-        h.addView(space(continueButton, 10));
+        homeOnly.addView(space(continueButton, 10));
         longFilter = button("סרטים ופרקים", false, () -> { everything = false; filter(); });
         allFilter = button("כל הסרטונים", false, () -> { everything = true; filter(); });
-        h.addView(space(row(longFilter, allFilter), 22));
+        homeOnly.addView(space(row(longFilter, allFilter), 22));
+        homeOnly.addView(space(button("תיקייה חדשה", false, () -> ask("שם התיקייה או הסדרה", "", s -> { newFolder(s); open(s); })), 10));
+        h.addView(homeOnly);
+        folderOnly = column();
+        folderTitle = text("", 24, TEXT);
+        folderTitle.setTypeface(null, Typeface.BOLD);
+        folderOnly.addView(space(folderTitle, 22));
+        folderOnly.addView(space(row(button("הוסף סרטונים", true, this::fill), button("ערוך תיקייה", false, this::editFolder)), 12));
+        folderOnly.addView(space(button("חזרה לספרייה", false, () -> open(null)), 10));
+        h.addView(folderOnly);
         accessButton = button("אפשר גישה לסרטים בטלפון", true, () -> requestPermissions(new String[]{readPermission()}, 3));
         h.addView(space(accessButton, 10));
         empty = text("", 15, DIM);
@@ -86,7 +101,10 @@ public class MainActivity extends Activity {
         l.addHeaderView(h, null, false);
         l.addFooterView(f, null, false);
         l.setAdapter(rows);
-        l.setOnItemClickListener((p, v, i, id) -> { if (id >= 0 && id < shown.size()) options(shown.get((int) id)); });
+        l.setOnItemClickListener((p, v, i, id) -> { if (id < 0 || id >= shown.size()) return;
+            Object o = shown.get((int) id);
+            if (o instanceof String) open((String) o); else options((Library.Movie) o);
+        });
         return l;
     }
 
@@ -119,7 +137,8 @@ public class MainActivity extends Activity {
                 r.addView(c, cp);
                 v = r;
             }
-            Library.Movie m = shown.get(i);
+            if (shown.get(i) instanceof String) { folderRow((String) shown.get(i), (LinearLayout) v); return v; }
+            Library.Movie m = (Library.Movie) shown.get(i);
             LinearLayout r = (LinearLayout) v, c = (LinearLayout) r.getChildAt(1);
             ((TextView) c.getChildAt(0)).setText(CastService.pretty(m.name));
             long at = Library.position(MainActivity.this, m.key());
@@ -132,6 +151,143 @@ public class MainActivity extends Activity {
             picture(m, (ImageView) r.getChildAt(0));
             return v;
         }
+    }
+
+    private void folderRow(String name, LinearLayout r) {
+        LinearLayout c = (LinearLayout) r.getChildAt(1);
+        List<Library.Movie> l = Library.in(this, movies, name);
+        int seen = 0;
+        for (Library.Movie m : l) if (Library.seen(this, m.key())) seen++;
+        ((TextView) c.getChildAt(0)).setText(name);
+        ((TextView) c.getChildAt(1)).setText(l.isEmpty() ? "תיקייה ריקה" : (l.size() == 1 ? "תיקייה, סרטון אחד" : "תיקייה, " + l.size() + " סרטונים") + (seen > 0 ? ", נצפו " + seen : ""));
+        c.getChildAt(2).setVisibility(View.GONE);
+        ImageView p = (ImageView) r.getChildAt(0);
+        if (!l.isEmpty()) { picture(l.get(0), p); return; }
+        p.setTag(null);
+        p.setImageBitmap(null);
+    }
+
+    // ---- folders ----
+
+    private void open(String f) { folder = f; filter(); home.setSelection(0); }
+
+    private void newFolder(String s) {
+        List<String> l = Library.folders(this);
+        if (!l.contains(s)) { l.add(s); Library.saveFolders(this, l); }
+    }
+
+    private void fill() {
+        List<Library.Movie> l = new ArrayList<>();
+        for (Library.Movie m : movies) if (!folder.equals(Library.folder(this, m.key()))) l.add(m);
+        if (l.isEmpty()) { toast("אין עוד סרטונים להוסיף"); return; }
+        // Films and episodes first, clips after them
+        l.sort((a, b) -> isLong(a) != isLong(b) ? (isLong(a) ? -1 : 1) : Names.compare(a.name, b.name));
+        String[] names = new String[l.size()];
+        for (int i = 0; i < names.length; i++) names[i] = CastService.pretty(l.get(i).name);
+        boolean[] on = new boolean[names.length];
+        String to = folder;
+        new AlertDialog.Builder(this).setTitle("מה להוסיף?").setMultiChoiceItems(names, on, (d, i, c) -> on[i] = c)
+                .setPositiveButton("הוסף", (d, w) -> {
+                    for (int i = 0; i < on.length; i++) if (on[i]) Library.setFolder(this, l.get(i).key(), to);
+                    changed();
+                }).setNegativeButton("ביטול", null).show();
+    }
+
+    private void editFolder() {
+        String f = folder;
+        new AlertDialog.Builder(this).setTitle(f).setItems(new String[]{"שנה שם לתיקייה", "פרק את התיקייה"}, (d, i) -> {
+            if (i == 0) ask("שם התיקייה", f, s -> { Library.renameFolder(this, f, s); open(s); });
+            else new AlertDialog.Builder(this).setMessage("התיקייה תוסר, והסרטונים יחזרו לספרייה. שום קובץ לא יימחק.")
+                    .setPositiveButton("פרק", (x, w) -> { Library.renameFolder(this, f, null); open(null); changed(); }).setNegativeButton("ביטול", null).show();
+        }).show();
+    }
+
+    private void moveTo(Library.Movie m) {
+        List<String> l = Library.folders(this);
+        l.add("תיקייה חדשה");
+        new AlertDialog.Builder(this).setTitle("לאיזו תיקייה?").setItems(l.toArray(new String[0]), (d, i) -> {
+            if (i < l.size() - 1) { Library.setFolder(this, m.key(), l.get(i)); changed(); }
+            else ask("שם התיקייה או הסדרה", "", s -> { newFolder(s); Library.setFolder(this, m.key(), s); changed(); });
+        }).show();
+    }
+
+    /** The next episode may be another one now. */
+    private void changed() { filter(); with(CastService::queueChanged); }
+
+    private void ask(String title, String now, java.util.function.Consumer<String> done) {
+        EditText e = new EditText(this);
+        e.setText(now);
+        e.setSingleLine(true);
+        e.setSelectAllOnFocus(true);
+        FrameLayout f = new FrameLayout(this);
+        f.setPadding(dp(20), dp(8), dp(20), 0);
+        f.addView(e);
+        AlertDialog d = new AlertDialog.Builder(this).setTitle(title).setView(f)
+                .setPositiveButton("שמור", (x, w) -> { String s = e.getText().toString().trim(); if (s.isEmpty()) toast("צריך לכתוב שם"); else done.accept(s); })
+                .setNegativeButton("ביטול", null).create();
+        d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        d.show();
+        e.requestFocus();
+    }
+
+    // ---- the real file ----
+
+    private boolean canChange(Library.Movie m) {
+        if (Build.VERSION.SDK_INT < 30) { toast("צריך אנדרואיד 11 ומעלה"); return false; }
+        if (!CastService.state.isEmpty() && m.key().equals(CastService.movieKey)) { toast("הסרטון מוקרן עכשיו. סיים קודם את ההקרנה"); return false; }
+        return true;
+    }
+
+    private void rename(Library.Movie m) {
+        if (!canChange(m)) return;
+        String base = m.name.substring(0, m.name.length() - Names.ending(m.name).length());
+        ask("שם הקובץ", base, s -> {
+            newName = Names.fileName(s, m.name);
+            if (newName == null) { toast("השם הזה לא מתאים לקובץ"); return; }
+            if (!newName.equals(m.name)) request(m, RENAME);
+        });
+    }
+
+    /** Android itself asks the person to approve a change to a file that another app made. */
+    private void request(Library.Movie m, int what) {
+        changing = m;
+        List<Uri> one = Collections.singletonList(m.uri);
+        try {
+            PendingIntent p = what == RENAME ? android.provider.MediaStore.createWriteRequest(getContentResolver(), one)
+                    : android.provider.MediaStore.createDeleteRequest(getContentResolver(), one);
+            startIntentSenderForResult(p.getIntentSender(), what, null, 0, 0, 0);
+        } catch (IntentSender.SendIntentException | RuntimeException e) { CastService.log("request " + e); toast("אי אפשר לשנות את הקובץ הזה"); }
+    }
+
+    private void approved(int what) {
+        Library.Movie m = changing;
+        String to = newName;
+        changing = null;
+        if (m == null) return;
+        if (what == DELETE) {
+            Library.rekey(this, m.key(), null);
+            CastService.QUEUE.removeIf(q -> q.uri.equals(m.uri));
+            toast("הקובץ נמחק");
+            with(CastService::queueChanged);
+            load();
+            return;
+        }
+        background.execute(() -> {
+            String said;
+            try {
+                ContentValues v = new ContentValues();
+                v.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, to);
+                if (getContentResolver().update(m.uri, v, null, null) == 0) throw new IllegalStateException("not updated");
+                // The phone may have settled on a slightly different name, if this one was taken
+                String real = CastService.name(this, m.uri), old = m.key();
+                for (Library.Movie q : CastService.QUEUE) if (q.uri.equals(m.uri)) q.name = real;
+                m.name = real;
+                Library.rekey(this, old, m.key());
+                said = "השם שונה";
+            } catch (RuntimeException e) { CastService.log("rename " + e); said = "שינוי השם נכשל. אולי כבר יש קובץ בשם הזה"; }
+            String t = said;
+            ui.post(() -> { toast(t); with(CastService::queueChanged); load(); });
+        });
     }
 
     private void picture(Library.Movie m, ImageView v) {
@@ -171,14 +327,23 @@ public class MainActivity extends Activity {
 
     private void filter() {
         shown.clear();
-        for (Library.Movie m : movies) if (everything || m.seconds >= 15 * 60) shown.add(m);
+        if (folder != null) shown.addAll(Library.in(this, movies, folder));
+        else {
+            if (!everything) shown.addAll(Library.folders(this));
+            for (Library.Movie m : movies) if (everything || (isLong(m) && Library.folder(this, m.key()) == null)) shown.add(m);
+        }
+        homeOnly.setVisibility(folder == null ? View.VISIBLE : View.GONE);
+        folderOnly.setVisibility(folder == null ? View.GONE : View.VISIBLE);
+        if (folder != null) folderTitle.setText(folder);
         longFilter.setTextColor(everything ? DIM : ACCENT);
         allFilter.setTextColor(everything ? ACCENT : DIM);
         accessButton.setVisibility(canRead() ? View.GONE : View.VISIBLE);
-        empty.setText(everything ? "אין סרטונים בטלפון" : "אין סרטונים של 15 דקות ומעלה בטלפון");
+        empty.setText(folder != null ? "התיקייה ריקה. לחץ על \"הוסף סרטונים\"" : everything ? "אין סרטונים בטלפון" : "אין סרטונים של 15 דקות ומעלה בטלפון");
         empty.setVisibility(canRead() && shown.isEmpty() ? View.VISIBLE : View.GONE);
         rows.notifyDataSetChanged();
     }
+
+    private static boolean isLong(Library.Movie m) { return m.seconds >= 15 * 60; }
 
     /** What can be done with one movie. */
     private void options(Library.Movie m) {
@@ -196,6 +361,14 @@ public class MainActivity extends Activity {
             if (c != null) c.queueChanged();
             toast("נוסף לתור");
         }); }
+        // Only files of the phone's own library can be arranged and changed
+        if ("media".equals(m.uri.getAuthority())) {
+            boolean inside = Library.folder(this, m.key()) != null;
+            names.add(inside ? "העבר לתיקייה אחרת" : "העבר לתיקייה"); acts.add(() -> moveTo(m));
+            if (inside) { names.add("הוצא מהתיקייה"); acts.add(() -> { Library.setFolder(this, m.key(), null); changed(); }); }
+            names.add("שנה את שם הקובץ"); acts.add(() -> rename(m));
+            names.add("מחק מהטלפון"); acts.add(() -> { if (canChange(m)) request(m, DELETE); });
+        }
         new AlertDialog.Builder(this).setTitle(CastService.pretty(m.name))
                 .setItems(names.toArray(new String[0]), (d, i) -> acts.get(i).run()).show();
     }
@@ -214,6 +387,7 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onActivityResult(int rq, int rs, Intent d) {
+        if (rq == RENAME || rq == DELETE) { if (rs == RESULT_OK) approved(rq); return; }
         if (rs != RESULT_OK || d == null || d.getData() == null) return;
         Uri u = d.getData();
         try { getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION); }
@@ -354,6 +528,13 @@ public class MainActivity extends Activity {
     @Override protected void onStart() { super.onStart(); load(); tick.run(); }
     @Override protected void onStop() { super.onStop(); ui.removeCallbacks(tick); }
     @Override protected void onDestroy() { super.onDestroy(); background.shutdown(); }
+
+    @Override public void onBackPressed() {
+        boolean on = !CastService.state.isEmpty();
+        if (folder != null && (!on || browsing)) open(null);
+        else if (on && browsing) { browsing = false; refresh(); }
+        else super.onBackPressed();
+    }
 
     @Override public boolean onKeyDown(int k, KeyEvent e) {
         if (!CastService.state.isEmpty() && (k == KeyEvent.KEYCODE_VOLUME_UP || k == KeyEvent.KEYCODE_VOLUME_DOWN)) {

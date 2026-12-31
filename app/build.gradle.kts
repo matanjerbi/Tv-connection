@@ -10,17 +10,15 @@ android {
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "1." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
     }
-    // The signing key lives only in the repository's Actions secrets. Without it, the machine's debug key is used.
-    val key = System.getenv("SIGNING_KEYSTORE") ?: ""
-    if (key.isNotEmpty()) signingConfigs {
+    signingConfigs {
         create("own") {
-            storeFile = file(key)
-            storePassword = System.getenv("SIGNING_PASSWORD")
+            storeFile = file("release.keystore")
+            storePassword = "hakrana123"
             keyAlias = "hakrana"
-            keyPassword = System.getenv("SIGNING_PASSWORD")
+            keyPassword = "hakrana123"
         }
     }
-    buildTypes { release { isMinifyEnabled = false; signingConfig = signingConfigs.getByName(if (key.isNotEmpty()) "own" else "debug") } }
+    buildTypes { release { isMinifyEnabled = false; signingConfig = signingConfigs.getByName("own") } }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

@@ -14,7 +14,7 @@ public class Tv {
     static final String AVT = "urn:schemas-upnp-org:service:AVTransport:1";
     static final String RC = "urn:schemas-upnp-org:service:RenderingControl:1";
 
-    public String name, host;
+    public String name, host, location, id;
     /** Model and supported formats, as the TV itself reports them. */
     public String about = "";
     String avUrl, rcUrl, avType = AVT, rcType = RC;
@@ -81,6 +81,8 @@ public class Tv {
         try (InputStream in = c.getInputStream()) { d = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(in); }
         Tv tv = new Tv();
         tv.host = base.getHost();
+        tv.location = location;
+        tv.id = text(d, "UDN", location);
         tv.name = text(d, "friendlyName", tv.host);
         String b = text(d, "URLBase", "");
         if (!b.isEmpty()) base = new URL(b);
@@ -125,14 +127,26 @@ public class Tv {
 
     // ---- controlling ----
 
-    public void load(String url, String title, String mime, long size, long duration) throws IOException {
+    public void load(String url, String title, String mime, long size, long duration, String subsUrl) throws IOException {
         try { av("Stop"); } catch (SoapError e) { /* nothing was playing */ }
-        String didl = "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\""
-                + " xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\"><item id=\"0\" parentID=\"-1\" restricted=\"1\"><dc:title>"
+        try { av("SetAVTransportURI", "CurrentURI", url, "CurrentURIMetaData", didl(url, title, mime, size, duration, subsUrl)); return; }
+        catch (SoapError e) { /* tried again with less */ }
+        try { if (subsUrl != null) { av("SetAVTransportURI", "CurrentURI", url, "CurrentURIMetaData", didl(url, title, mime, size, duration, null)); return; } }
+        catch (SoapError e) { /* tried again with less */ }
+        av("SetAVTransportURI", "CurrentURI", url, "CurrentURIMetaData", "");
+    }
+
+    private static String didl(String url, String title, String mime, long size, long duration, String subsUrl) {
+        // There is no single standard for external subtitles, so every common way to announce them is used
+        String ns = subsUrl == null ? "" : " xmlns:sec=\"http://www.sec.co.kr/\" xmlns:pv=\"http://www.pv.com/pvns/\"";
+        String attr = subsUrl == null ? "" : " pv:subtitleFileUri=\"" + esc(subsUrl) + "\" pv:subtitleFileType=\"SRT\"";
+        String more = subsUrl == null ? "" : "<res protocolInfo=\"http-get:*:text/srt:*\">" + esc(subsUrl) + "</res>"
+                + "<sec:CaptionInfo sec:type=\"srt\">" + esc(subsUrl) + "</sec:CaptionInfo>"
+                + "<sec:CaptionInfoEx sec:type=\"srt\">" + esc(subsUrl) + "</sec:CaptionInfoEx>";
+        return "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\""
+                + " xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\"" + ns + "><item id=\"0\" parentID=\"-1\" restricted=\"1\"><dc:title>"
                 + esc(title) + "</dc:title><upnp:class>object.item.videoItem.movie</upnp:class><res protocolInfo=\"http-get:*:" + mime + ":"
-                + MediaServer.DLNA + "\" size=\"" + size + "\"" + (duration > 0 ? " duration=\"" + time(duration) + ".000\"" : "") + ">" + esc(url) + "</res></item></DIDL-Lite>";
-        try { av("SetAVTransportURI", "CurrentURI", url, "CurrentURIMetaData", didl); }
-        catch (SoapError e) { av("SetAVTransportURI", "CurrentURI", url, "CurrentURIMetaData", ""); }
+                + MediaServer.DLNA + "\" size=\"" + size + "\"" + (duration > 0 ? " duration=\"" + time(duration) + ".000\"" : "") + attr + ">" + esc(url) + "</res>" + more + "</item></DIDL-Lite>";
     }
 
     public void play() throws IOException {
@@ -202,10 +216,19 @@ public class Tv {
         return new long[]{seconds(tag(r, "RelTime")), seconds(tag(r, "TrackDuration"))};
     }
 
-    public void changeVolume(int by) throws IOException {
+    public int volume() throws IOException {
         if (rcUrl == null) throw new IOException("no RenderingControl");
-        int v = Integer.parseInt(tag(soap(rcUrl, rcType, "GetVolume", "Channel", "Master"), "CurrentVolume"));
-        soap(rcUrl, rcType, "SetVolume", "Channel", "Master", "DesiredVolume", "" + Math.max(0, Math.min(100, v + by)));
+        try { return Integer.parseInt(tag(soap(rcUrl, rcType, "GetVolume", "Channel", "Master"), "CurrentVolume")); }
+        catch (NumberFormatException e) { throw new IOException("no volume"); }
+    }
+
+    public int changeVolume(int by) throws IOException { return setVolume(volume() + by); }
+
+    public int setVolume(int to) throws IOException {
+        if (rcUrl == null) throw new IOException("no RenderingControl");
+        int v = Math.max(0, Math.min(100, to));
+        soap(rcUrl, rcType, "SetVolume", "Channel", "Master", "DesiredVolume", "" + v);
+        return v;
     }
 
     private String av(String action, String... args) throws IOException { return soap(avUrl, avType, action, args); }

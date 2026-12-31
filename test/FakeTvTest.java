@@ -52,9 +52,18 @@ public class FakeTvTest {
 
         try (FileInputStream in = new FileInputStream(f); MediaServer s = new MediaServer(in.getChannel(), size, "video/x-matroska", "mkv", System.out::println)) {
             String url = s.url(tv.myAddress());
-            tv.load(url, "סרט & <בדיקה>", "video/x-matroska", size, 7384);
+            s.subs = Names.utf8("1\n00:00:01,000 --> 00:00:02,000\nשלום\n".getBytes("windows-1255"));
+            String subs = s.subsUrl(tv.myAddress());
+            tv.load(url, "סרט & <בדיקה>", "video/x-matroska", size, 7384, subs);
             check(url.equals(uri), "TV got the address");
             check(meta.contains("סרט &amp;amp; &amp;lt;") && meta.contains("&lt;DIDL-Lite"), "title escaped");
+            check(meta.contains("CaptionInfoEx") && meta.contains(subs), "subtitles announced");
+            check(new String(get(subs, null, "GET").getInputStream().readAllBytes(), "UTF-8").contains("שלום") && s.subsAsked, "Hebrew subtitles in UTF-8");
+            check(subs.equals(get(url, "bytes=0-1", "GET").getHeaderField("CaptionInfo.sec")), "subtitles header");
+            check(new String(Names.utf8("\uFEFFשלום".getBytes("UTF-8")), "UTF-8").equals("\uFEFFשלום"), "UTF-8 subtitles kept");
+            List<String> n5 = List.of("The.Show.S01E10.mkv", "The Show s01e03 1080p.mkv", "Other.S01E03.mkv", "The.Show.S02E01.mkv", "The.Show.S01E02.mkv");
+            check(Names.next("The.Show.S01E02.720p.mkv", n5) == 1 && Names.next("The.Show.S01E10.mkv", n5) == 3 && Names.next("The.Show.S02E01.mkv", n5) == -1, "next episode");
+            check(Names.next("הסדרה פרק 2.mp4", List.of("הסדרה פרק 3.mp4")) == 0 && Names.next("Movie.2024.1080p.mkv", n5) == -1, "Hebrew episode, and a movie is not an episode");
             tv.play();
             check(tv.state().equals("PLAYING") && playTries == 3, "plays after the TV was busy twice");
             long[] p = tv.position();

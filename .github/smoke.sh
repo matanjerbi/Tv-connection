@@ -28,25 +28,27 @@ adb shell mkdir -p /data/data/$P/shared_prefs
 adb push h.xml /data/data/$P/shared_prefs/hakrana.xml
 adb shell chown -R $U:$U /data/data/$P/shared_prefs
 adb shell restorecon -R /data/data/$P
+adb shell locksettings set-disabled false
 adb logcat -c
 adb shell am start -W -n $P/.MainActivity
 tap "כל הסרטונים"; sleep 3; shot 1-library
 tap "Show S01E01"; sleep 1; shot 2-options
 tap "הקרן לטלוויזיה"
 has "PULL movie [0-9]"; has "^PLAY"; sleep 3
-tap "30 שניות קדימה"; has "SEEK 00:00:3"
+# The screen moves all the time now, which the tap helper cannot follow, so the notification's own actions are sent
+act() { adb shell am startservice -n $P/.CastService -a "$1"; }
+act forward; has "SEEK 00:00:3"
 sleep 2; shot 3-remote
 adb shell input keyevent KEYCODE_SLEEP; sleep 2
 adb shell input keyevent KEYCODE_WAKEUP; sleep 3; shot 4-lock
-adb shell dumpsys window | grep -iE "mDreamingLockscreen|isKeyguardShowing" | head -3
 adb shell input keyevent KEYCODE_VOLUME_UP; has "^VOLUME"
-tap "Pause"; has "^PAUSE"
-tap "Play"; sleep 2
+act toggle; has "^PAUSE"; sleep 2; shot 5-paused
+act toggle; sleep 2
 [ "$(grep -c "^PLAY" smoke/tv.txt)" = 2 ]
 adb shell wm dismiss-keyguard; sleep 1
 # Left alone, the first episode ends and the second starts
 has "LOAD Show.S01E02" 100
-sleep 5; shot 5-next
+sleep 5; shot 6-next
 adb logcat -d > smoke/log.txt
 if grep -q "FATAL EXCEPTION" smoke/log.txt; then exit 1; fi
 adb shell pidof $P
